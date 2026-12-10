@@ -3,60 +3,85 @@ name: Deploy Backend
 on:
   push:
     branches:
-      - main # Change this if your default branch is different (e.g., master)
+      - main
     paths-ignore:
       - "README.md"
+      - "postman/**"
+      - "tests/**"
+  workflow_dispatch:
+
+# Không cho 2 lần deploy chạy chồng lên nhau.
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+env:
+  SERVER_HOST: 103.200.20.41
+  SERVER_USER: deploy
+  APP_DIR: /var/www/fts-backend
+  PM2_APP: fts-backend
+  HEALTHCHECK_URL: https://api.fromthestress.vn/categories
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # Uncomment if you want to test before deploy
-      # - name: Setup Node.js
-      #   uses: actions/setup-node@v4
-      #   with:
-      #     node-version: '18'
-      # - name: Install dependencies and Run tests
-      #   run: |
-      #     npm ci
-      #     npm test
+      - name: Setup SSH
+        env:
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+        run: |
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::Secret SERVER_SSH_KEY chưa được cấu hình"
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          # Ghim host key của VPS để chống giả mạo server.
+          echo "${SERVER_HOST} ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOuaM/SU7DIVn8si//c7eCKHCZ6+E1Na+0aNI4PpZUE/" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
 
-      - name: Deploy to Server via SSH
-        uses: appleboy/ssh-action@v1.0.3
-        with:
-          host: ${{ secrets.SERVER_HOST }}
-          username: ${{ secrets.SERVER_USER }}
-          key: ${{ secrets.SERVER_SSH_KEY }}
-          passphrase: ${{ secrets.SERVER_SSH_PASSPHRASE }} # Optional, remove if your key doesn't have a passphrase
-          port: ${{ secrets.SERVER_PORT || '22' }}
-          # The script below assumes you have cloned the repo on the server at /home/deploy/fts-backend
-          # Adjust the path to match your actual server setup
-          script: |
-            # 1. Go to project directory
-            cd /path/to/your/project/on/server/fts-backend
+      - name: Sync code to server
+        run: |
+          # .env, file backup .env và node_modules trên server được giữ nguyên.
+          rsync -az --delete \
+            --exclude ".git/" \
+            --exclude ".github/" \
+            --exclude "node_modules/" \
+            --exclude ".env" \
+            --exclude ".env.*" \
+            -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes" \
+            ./ "${SERVER_USER}@${SERVER_HOST}:${APP_DIR}/"
 
-            # 2. Pull latest code
-            git pull origin main
+      - name: Install dependencies and restart
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "${SERVER_USER}@${SERVER_HOST}" \
+            "APP_DIR='${APP_DIR}' PM2_APP='${PM2_APP}' bash -se" <<'EOF'
+          set -euo pipefail
+          cd "$APP_DIR"
+          npm ci --omit=dev --no-audit --no-fund
+          NODE_ENV=production pm2 restart "$PM2_APP" --update-env
+          pm2 save
+          EOF
 
-            # 3. Build new Docker image
-            docker build -t fts-backend .
+      - name: Health check
+        run: |
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$HEALTHCHECK_URL" || true)
+            echo "Lần $i: HTTP $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 5
+          done
+          echo "::error::API không trả 200 sau khi deploy"
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "${SERVER_USER}@${SERVER_HOST}" \
+            "pm2 logs ${PM2_APP} --lines 50 --nostream" || true
+          exit 1
 
-            # 4. Stop and remove old container (if exists)
-            docker stop fts-backend-container || true
-            docker rm fts-backend-container || true
-
-            # 5. Run the new container
-            # Make sure you have a .env file securely stored inside /path/to/your/project/on/server/fts-backend
-            docker run -d \
-              -p 4000:4000 \
-              --name fts-backend-container \
-              --env-file .env \
-              --restart unless-stopped \
-              fts-backend
-              
-            # Optional: Clean up old dangling images to save space
-            docker image prune -f
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
