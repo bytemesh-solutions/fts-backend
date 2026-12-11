@@ -20,8 +20,13 @@ router.post("/", requireAdmin, async (req, res) => {
       return res.status(400).json({ message: "Name and slug are required" });
     }
 
+    // Transliterate Vietnamese first ("xu hướng" -> "xu-huong"); without this
+    // the regex below drops every accented letter ("xu-hng").
     slug = slug
       .toLowerCase()
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .replace(/đ/g, "d")
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)+/g, "");
 
