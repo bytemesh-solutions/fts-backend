@@ -43,6 +43,8 @@ router.post("/", async (req, res) => {
       slug,
       name,
       description,
+      metaTitle,
+      metaDescription,
       price,
       compareAtPrice,
       images,
@@ -66,6 +68,8 @@ router.post("/", async (req, res) => {
       slug: String(slug).trim(),
       name: String(name).trim(),
       description: description?.trim() || undefined,
+      metaTitle: metaTitle?.trim() || undefined,
+      metaDescription: metaDescription?.trim() || undefined,
       price: Number(price),
       compareAtPrice: compareAtPrice != null ? Number(compareAtPrice) : 0,
       images: Array.isArray(images) ? images.filter(Boolean) : [],
@@ -143,6 +147,10 @@ router.put("/:id", async (req, res) => {
     if (body.name !== undefined) updates.name = String(body.name).trim();
     if (body.description !== undefined)
       updates.description = body.description?.trim() || "";
+    if (body.metaTitle !== undefined)
+      updates.metaTitle = body.metaTitle?.trim() || "";
+    if (body.metaDescription !== undefined)
+      updates.metaDescription = body.metaDescription?.trim() || "";
     if (body.price !== undefined) updates.price = Number(body.price);
     if (body.compareAtPrice !== undefined)
       updates.compareAtPrice = Number(body.compareAtPrice);
