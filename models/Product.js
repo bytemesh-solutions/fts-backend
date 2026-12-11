@@ -5,6 +5,9 @@ const schema = new mongoose.Schema(
     slug: { type: String, required: true, unique: true },
     name: { type: String, required: true },
     description: String,
+    // SEO overrides; the storefront falls back to name / cleaned description.
+    metaTitle: { type: String, trim: true, maxlength: 70 },
+    metaDescription: { type: String, trim: true, maxlength: 170 },
     price: { type: Number, required: true },
     compareAtPrice: { type: Number, default: 0 },
     images: { type: [String], default: [] },
